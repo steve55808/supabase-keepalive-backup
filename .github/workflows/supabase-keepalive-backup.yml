@@ -2,7 +2,7 @@ name: Supabase Keep-Alive + Backup
 
 # Gira ogni 3 giorni alle 04:17 UTC (orario "strano" per evitare la coda di cron su GitHub).
 # Il keep-alive evita che Supabase metta in pausa il progetto dopo 7 giorni di inattivita'.
-# Il backup viene cifrato con GPG (AES-256) prima del caricamento su OneDrive.
+# Il backup viene cifrato con GPG (AES-256) prima del caricamento su Google Drive.
 
 on:
   schedule:
@@ -83,7 +83,7 @@ jobs:
           echo "Encrypted size:"
           ls -lh "$ENC"
 
-      - name: Upload to OneDrive
+      - name: Upload to Google Drive
         run: |
           rclone mkdir "$GDRIVE_PATH" 2>/dev/null || true
           rclone copy "$ENC" "$GDRIVE_PATH" --progress --stats-one-line
@@ -92,7 +92,7 @@ jobs:
         run: |
           rclone lsf "$GDRIVE_PATH" --include "supabase-*.sql.gpg" | sort > /tmp/all_backups.txt
           TOTAL=$(wc -l < /tmp/all_backups.txt)
-          echo "Totale backup su OneDrive: $TOTAL"
+          echo "Totale backup su Google Drive: $TOTAL"
           if [ "$TOTAL" -gt "$RETENTION" ]; then
             TO_DELETE=$((TOTAL - RETENTION))
             echo "Elimino i $TO_DELETE piu' vecchi:"
