@@ -31,6 +31,9 @@ jobs:
           sudo sh -c 'echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-client-17 gnupg
+          # Forza pg_dump 17 rimuovendo il client 16 preinstallato
+          sudo apt-get remove -y -qq postgresql-client-16 2>/dev/null || true
+          sudo update-alternatives --set pg_dump /usr/lib/postgresql/17/bin/pg_dump 2>/dev/null || true
           # rclone (one-liner ufficiale)
           curl -fsSL https://rclone.org/install.sh | sudo bash
 
