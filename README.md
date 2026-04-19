@@ -36,6 +36,8 @@ postgres://postgres.PROJECTREF:PASSWORD@aws-0-REGION.pooler.supabase.com:5432/po
 
 Sostituisci `[YOUR-PASSWORD]` con la password del DB (quella che hai impostato alla creazione del progetto; se non la ricordi puoi resettarla nello stesso pannello).
 
+> **Attenzione ai caratteri speciali nella password.** Se la password contiene `@`, `#`, `%` o altri caratteri riservati negli URL, la connection string risulterà malformata e la connessione fallirà. La soluzione più semplice è usare una password senza caratteri speciali (solo lettere e cifre). In alternativa, puoi fare l'URL-encoding del carattere problematico (es. `@` → `%40`, `#` → `%23`).
+
 Testa in locale prima di andare avanti:
 ```bash
 psql "postgres://postgres.xxx:yyy@aws-0-zzz.pooler.supabase.com:5432/postgres" -c "SELECT 1;"
@@ -152,10 +154,13 @@ Tutto nel file workflow, nella sezione `env:` in alto:
 ## Troubleshooting
 
 **`pg_dump: error: server version mismatch`**
-Il tuo progetto Supabase usa Postgres più recente di 17. Cambia `postgresql-client-17` → `postgresql-client-18` nel primo step.
+Il runner Ubuntu ha già una versione di `pg_dump` preinstallata che prende precedenza. Il workflow risolve questo usando il path completo `/usr/lib/postgresql/17/bin/pg_dump`. Se Supabase aggiorna a PostgreSQL 18, dovrai cambiare sia il pacchetto (`postgresql-client-17` → `postgresql-client-18`) sia il path nel workflow (`/usr/lib/postgresql/17/` → `/usr/lib/postgresql/18/`).
 
 **`FATAL: Tenant or user not found`**
 Probabilmente stai usando la stringa "Direct connection" invece del "Session pooler". Riprendi la stringa corretta dalla dashboard.
+
+**`could not translate host name "RpbP7P3@aws-..."` o errore simile nel keep-alive**
+La password del DB contiene un carattere speciale (tipicamente `@`) che spezza il parsing dell'URL. Reimposta la password Supabase usando solo lettere e cifre, poi aggiorna il secret `SUPABASE_DB_URL` su GitHub.
 
 **`rclone: Failed to create file system: couldn't find...`**
 Il secret `RCLONE_CONF_B64` non è codificato correttamente o il remote non si chiama `gdrive`. Ricontrolla lo step 2/3.
