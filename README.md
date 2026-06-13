@@ -202,3 +202,9 @@ The `GITHUB_TOKEN` doesn't have write permission. Make sure the workflow contain
 - **Supabase Storage** (user-uploaded files): `pg_dump` only saves the Postgres database, not the files in Storage. If you use Storage significantly, you'll need a second job that downloads the bucket (via the `supabase` CLI or the S3-compatible API).
 - **Edge Functions code**: it should already be in git, no need to back it up.
 - **Auth users from other providers**: users live in the `auth.*` tables of the database, so they're in the dump. Fine.
+
+---
+
+## License
+
+Released under the [MIT License](LICENSE) — © 2026 Stefano Chiarelli.
