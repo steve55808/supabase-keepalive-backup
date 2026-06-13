@@ -207,4 +207,6 @@ The `GITHUB_TOKEN` doesn't have write permission. Make sure the workflow contain
 
 ## License
 
-Released under the [MIT License](LICENSE) — © 2026 Stefano Chiarelli.
+Released under the [Functional Source License (FSL-1.1-MIT)](LICENSE.md) — © 2026 Stefano Chiarelli.
+
+You may freely use, modify and redistribute it for any purpose **except a "Competing Use"** (reselling it, or offering it as a competing commercial product or service). Internal use, education, research and professional services are allowed. Two years after each release, that version automatically becomes available under the [MIT License](https://opensource.org/license/mit).
