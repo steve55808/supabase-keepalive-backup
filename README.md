@@ -1,5 +1,7 @@
 # Supabase Keep-Alive + Backup to Google Drive
 
+Stop a free-tier Supabase project from being paused for inactivity, and keep an encrypted, off-site backup of its database — on a schedule, for free, with a single GitHub Actions workflow.
+
 A GitHub Actions workflow that, every 3 days:
 1. Pings the Supabase database (prevents the project from being paused after 7 days of inactivity)
 2. Runs a full `pg_dump` of the database
@@ -8,6 +10,21 @@ A GitHub Actions workflow that, every 3 days:
 5. Rotates the backups: keeps only the last 30
 
 On top of that, the workflow **keeps itself alive**: every ~45 days it makes an empty commit so GitHub does not disable the scheduled cron after 60 days of repository inactivity. Without it, after 60 days the Supabase pings would stop and the project would be paused within a week (see the **Avoiding auto-disable** section below).
+
+---
+
+## Why you'd want this
+
+Supabase's free tier **pauses a project after 7 days of inactivity** — "inactivity" meaning no requests reach the database. Plenty of healthy projects simply don't get traffic every day, and once a project is paused the next request fails (or hits a slow cold start) until you manually resume it from the dashboard.
+
+That's especially annoying for **personal, low-traffic projects whose database holds data you don't want to lose**. A concrete example is **Open Brain**, a personal "second brain" MCP server: it stores your captured thoughts, their embeddings and metadata in Supabase (Postgres + `pgvector`). You might go several days without capturing or searching anything — on the free tier that's enough for Supabase to pause the project, so the next time your AI client calls the server it's down. And since your *entire* note history lives in that one database, losing it means losing the whole second brain.
+
+This workflow fixes both problems in one scheduled run:
+
+- **Keep-alive** — a trivial `SELECT NOW()` every 3 days counts as activity, so Supabase never pauses the project. Three days leaves a wide margin under the 7-day limit, even when GitHub delays a scheduled run.
+- **Off-site backup** — the same run takes a full, GPG-encrypted `pg_dump` and ships it to Google Drive, so even if the project is deleted, corrupted, or locked behind a billing problem, your data is recoverable.
+
+Everything runs on the GitHub Actions free tier: no server to maintain, nothing to pay for.
 
 ---
 
