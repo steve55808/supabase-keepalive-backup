@@ -1,17 +1,19 @@
-# Supabase Keep-Alive + Backup su Google Drive
+# Supabase Keep-Alive + Backup to Google Drive
 
-Workflow GitHub Actions che ogni 3 giorni:
-1. Esegue un ping sul database Supabase (evita la pausa per inattività dopo 7 giorni)
-2. Fa `pg_dump` completo del DB
-3. Cifra il dump con GPG (AES-256, password-based)
-4. Carica il backup cifrato su Google Drive via rclone
-5. Ruota i backup: mantiene solo gli ultimi 30
+A GitHub Actions workflow that, every 3 days:
+1. Pings the Supabase database (prevents the project from being paused after 7 days of inactivity)
+2. Runs a full `pg_dump` of the database
+3. Encrypts the dump with GPG (AES-256, password-based)
+4. Uploads the encrypted backup to Google Drive via rclone
+5. Rotates the backups: keeps only the last 30
+
+On top of that, the workflow **keeps itself alive**: every ~45 days it makes an empty commit so GitHub does not disable the scheduled cron after 60 days of repository inactivity. Without it, after 60 days the Supabase pings would stop and the project would be paused within a week (see the **Avoiding auto-disable** section below).
 
 ---
 
-## Struttura nel repo
+## Repository layout
 
-Metti il file del workflow qui:
+Place the workflow file here:
 
 ```
 .github/
@@ -21,71 +23,71 @@ Metti il file del workflow qui:
 
 ---
 
-## Setup — 5 step
+## Setup — 5 steps
 
-### 1. Recupera la connection string di Supabase
+### 1. Get your Supabase connection string
 
-Dalla dashboard Supabase → **Settings** → **Database** → sezione **Connection string**.
+From the Supabase dashboard → **Settings** → **Database** → **Connection string** section.
 
-**Importante:** usa la stringa del **Session pooler** (non la "Direct connection"), perché GitHub Actions non garantisce connettività IPv6 e la direct connection di Supabase è IPv6-only sul piano free. Il pooler invece risponde su IPv4.
+**Important:** use the **Session pooler** string (not the "Direct connection"), because GitHub Actions does not guarantee IPv6 connectivity and Supabase's direct connection is IPv6-only on the free plan. The pooler, on the other hand, answers over IPv4.
 
-Formato tipico:
+Typical format:
 ```
 postgres://postgres.PROJECTREF:PASSWORD@aws-0-REGION.pooler.supabase.com:5432/postgres
 ```
 
-Sostituisci `[YOUR-PASSWORD]` con la password del DB (quella che hai impostato alla creazione del progetto; se non la ricordi puoi resettarla nello stesso pannello).
+Replace `[YOUR-PASSWORD]` with your database password (the one you set when creating the project; if you don't remember it, you can reset it from the same panel).
 
-> **Attenzione ai caratteri speciali nella password.** Se la password contiene `@`, `#`, `%` o altri caratteri riservati negli URL, la connection string risulterà malformata e la connessione fallirà. La soluzione più semplice è usare una password senza caratteri speciali (solo lettere e cifre). In alternativa, puoi fare l'URL-encoding del carattere problematico (es. `@` → `%40`, `#` → `%23`).
+> **Watch out for special characters in the password.** If the password contains `@`, `#`, `%` or other characters reserved in URLs, the connection string will be malformed and the connection will fail. The simplest fix is to use a password without special characters (letters and digits only). Alternatively, you can URL-encode the problematic character (e.g. `@` → `%40`, `#` → `%23`).
 
-Testa in locale prima di andare avanti:
+Test it locally before moving on:
 ```bash
 psql "postgres://postgres.xxx:yyy@aws-0-zzz.pooler.supabase.com:5432/postgres" -c "SELECT 1;"
 ```
 
-### 2. Configura rclone per Google Drive (sulla tua macchina, una sola volta)
+### 2. Configure rclone for Google Drive (on your machine, once)
 
-Installa rclone:
+Install rclone:
 - macOS: `brew install rclone`
 - Windows: `winget install Rclone.Rclone`
 - Linux: `curl https://rclone.org/install.sh | sudo bash`
 
-Poi lancia la configurazione interattiva:
+Then start the interactive configuration:
 ```bash
 rclone config
 ```
 
-Rispondi così:
+Answer as follows:
 - `n` (new remote)
-- Nome: **`gdrive`** ← usa esattamente questo nome, il workflow se lo aspetta
-- Storage: cerca `drive` nell'elenco (Google Drive)
-- `client_id` / `client_secret`: lascia vuoto (premi Invio)
+- Name: **`gdrive`** ← use exactly this name, the workflow expects it
+- Storage: look for `drive` in the list (Google Drive)
+- `client_id` / `client_secret`: leave empty (press Enter)
 - Scope: `1` (full access)
-- Service account: lascia vuoto
+- Service account: leave empty
 - Edit advanced config: `n`
 - Use web browser to automatically authenticate: `y`
-- Si aprirà il browser: fai login con il tuo account Google e autorizza
-- Shared drive: `n` (a meno che tu non voglia usare un Google Workspace shared drive)
+- The browser will open: log in with your Google account and authorize
+- Shared drive: `n` (unless you want to use a Google Workspace shared drive)
 - Is this OK: `y`
 - Quit: `q`
 
-Verifica che funzioni:
+Check that it works:
 ```bash
 rclone lsd gdrive:
 ```
 
-### 3. Codifica `rclone.conf` in base64
+### 3. Encode `rclone.conf` in base64
 
-Il file è qui:
+The file is here:
 - macOS/Linux: `~/.config/rclone/rclone.conf`
 - Windows: `%APPDATA%\rclone\rclone.conf`
 
-Codifica in base64 (singola riga):
+Encode it in base64 (single line):
 
 **macOS/Linux:**
 ```bash
 base64 -w 0 ~/.config/rclone/rclone.conf
-# macOS non ha -w, usa:
+# macOS doesn't have -w, use:
 base64 -i ~/.config/rclone/rclone.conf | tr -d '\n'
 ```
 
@@ -94,87 +96,109 @@ base64 -i ~/.config/rclone/rclone.conf | tr -d '\n'
 [Convert]::ToBase64String([IO.File]::ReadAllBytes("$env:APPDATA\rclone\rclone.conf"))
 ```
 
-Copia l'output (lunga stringa).
+Copy the output (a long string).
 
-### 4. Configura i secret su GitHub
+### 4. Configure the secrets on GitHub
 
-Nel tuo repo: **Settings** → **Secrets and variables** → **Actions** → **New repository secret**.
+In your repo: **Settings** → **Secrets and variables** → **Actions** → **New repository secret**.
 
-Crea questi tre secret:
+Create these three secrets:
 
-| Nome | Valore |
-|------|--------|
-| `SUPABASE_DB_URL` | La connection string del session pooler (step 1) |
-| `RCLONE_CONF_B64` | Il base64 di `rclone.conf` (step 3) |
-| `BACKUP_PASSPHRASE` | Una password forte per cifrare i backup (generala con un password manager, minimo 25 caratteri) |
+| Name | Value |
+|------|-------|
+| `SUPABASE_DB_URL` | The session pooler connection string (step 1) |
+| `RCLONE_CONF_B64` | The base64 of `rclone.conf` (step 3) |
+| `BACKUP_PASSPHRASE` | A strong password to encrypt the backups (generate it with a password manager, at least 25 characters) |
 
-**Salva la `BACKUP_PASSPHRASE` nel tuo password manager ORA.** Senza di essa i backup sono inutilizzabili. Non c'è recupero.
+**Save the `BACKUP_PASSPHRASE` in your password manager NOW.** Without it the backups are unusable. There is no recovery.
 
-### 5. Committa e testa
+### 5. Commit and test
+
+The workflow is already in the right place (`.github/workflows/supabase-keepalive-backup.yml`), so you just need to commit it:
 
 ```bash
-mkdir -p .github/workflows
-cp supabase-keepalive-backup.yml .github/workflows/
 git add .github/workflows/supabase-keepalive-backup.yml
 git commit -m "Add Supabase keep-alive + encrypted backup workflow"
 git push
 ```
 
-Poi vai su **Actions** nel tuo repo → seleziona il workflow → **Run workflow** per lanciarlo subito a mano e vedere se fila tutto liscio. Dopo il primo run dovresti vedere il file su Google Drive in `/Backups/Supabase/`.
+Then go to **Actions** in your repo → select the workflow → **Run workflow** to run it manually right away and check that everything goes smoothly. After the first run you should see the file on Google Drive under `/Backups/Supabase/`.
 
 ---
 
-## Come ripristinare un backup
+## How to restore a backup
 
-Scarica il file `.gpg` da Google Drive, poi:
+Download the `.gpg` file from Google Drive, then:
 
 ```bash
-# 1. Decifra
-gpg --batch --passphrase "LA_TUA_PASSPHRASE" \
+# 1. Decrypt
+gpg --batch --passphrase "YOUR_PASSPHRASE" \
     --decrypt supabase-YYYYMMDD-HHMMSS.sql.gpg > backup.sql
 
-# 2. Ripristina (su un nuovo progetto Supabase o sullo stesso)
+# 2. Restore (to a new Supabase project or the same one)
 psql "postgres://postgres.xxx:yyy@...pooler.supabase.com:5432/postgres" -f backup.sql
 ```
 
-Il dump usa `--clean --if-exists`, quindi eliminerà e ricreerà gli oggetti esistenti. Se vuoi ripristinare su un DB vuoto va bene lo stesso.
+The dump uses `--clean --if-exists`, so it will drop and recreate existing objects. Restoring onto an empty database works just as well.
 
 ---
 
-## Personalizzazioni rapide
+## Quick customizations
 
-Tutto nel file workflow, nella sezione `env:` in alto:
+In the workflow file:
 
-- **Frequenza**: cambia il `cron`. `'17 4 */3 * *'` = ogni 3 giorni alle 04:17 UTC. Per ogni 2 giorni: `'17 4 */2 * *'`. Syntax reference: https://crontab.guru
-- **Path su Google Drive**: modifica `GDRIVE_PATH`. Es: `"gdrive:/Personal/Backups/MyApp"`.
-- **Retention**: modifica `RETENTION`. Default 30.
+- **Frequency**: change the `cron` (`on:` section). `'17 4 */3 * *'` = every 3 days at 04:17 UTC. For every 2 days: `'17 4 */2 * *'`. Syntax reference: https://crontab.guru
+- **Google Drive path**: edit `GDRIVE_PATH` (`env:` section). E.g. `"gdrive:/Personal/Backups/MyApp"`.
+- **Retention**: edit `RETENTION` (`env:` section). Default 30.
+- **Repo keep-alive threshold**: in the "Keep repository active" step, the `45` in `[ "$DAYS" -ge 45 ]` sets after how many days without a commit the keep-alive commit is made. Keep it under 60.
+
+---
+
+## Avoiding auto-disable (the 60-day rule)
+
+GitHub **automatically disables scheduled workflows after 60 days without new commits** in the repo. The tricky part: only *commits* count. Cron runs — and even runs triggered manually with "Run workflow" — do **not** reset the counter.
+
+For this workflow it's a double risk: if it gets disabled, the Supabase pings stop and the project is paused within 7 days.
+
+The workflow defends itself with its last step, **Keep repository active**: once ≥ 45 days have passed since the last commit, it makes an empty commit and pushes it to the default branch, resetting the 60-day counter. The commit is made with the `GITHUB_TOKEN`, which counts as repo activity **but does not re-trigger the workflow**, so no loops are created.
+
+For this to work, the workflow already has:
+- `permissions: contents: write` (at the top of the file) — authorizes pushing the commit;
+- the first step `actions/checkout@v4` — provides the repo and the credentials needed to push.
+
+You don't have to do anything manually: every ~45 days you'll see a `chore: keepalive (avoid 60-day auto-disable)` commit appear in the history, authored by `github-actions[bot]`.
+
+**If for any reason you find it already disabled**, re-enabling it is immediate: **Actions** tab → select the workflow → **Enable workflow**, or from the terminal `gh workflow enable "Supabase Keep-Alive + Backup"`. This also restarts the 60-day window.
 
 ---
 
 ## Troubleshooting
 
 **`pg_dump: error: server version mismatch`**
-Il runner Ubuntu ha già una versione di `pg_dump` preinstallata che prende precedenza. Il workflow risolve questo usando il path completo `/usr/lib/postgresql/17/bin/pg_dump`. Se Supabase aggiorna a PostgreSQL 18, dovrai cambiare sia il pacchetto (`postgresql-client-17` → `postgresql-client-18`) sia il path nel workflow (`/usr/lib/postgresql/17/` → `/usr/lib/postgresql/18/`).
+The Ubuntu runner already has a preinstalled version of `pg_dump` that takes precedence. The workflow works around this by using the full path `/usr/lib/postgresql/17/bin/pg_dump`. If Supabase upgrades to PostgreSQL 18, you'll need to change both the package (`postgresql-client-17` → `postgresql-client-18`) and the path in the workflow (`/usr/lib/postgresql/17/` → `/usr/lib/postgresql/18/`).
 
 **`FATAL: Tenant or user not found`**
-Probabilmente stai usando la stringa "Direct connection" invece del "Session pooler". Riprendi la stringa corretta dalla dashboard.
+You're probably using the "Direct connection" string instead of the "Session pooler". Grab the correct string from the dashboard.
 
-**`could not translate host name "RpbP7P3@aws-..."` o errore simile nel keep-alive**
-La password del DB contiene un carattere speciale (tipicamente `@`) che spezza il parsing dell'URL. Reimposta la password Supabase usando solo lettere e cifre, poi aggiorna il secret `SUPABASE_DB_URL` su GitHub.
+**`could not translate host name "RpbP7P3@aws-..."` or a similar error in the keep-alive**
+The database password contains a special character (typically `@`) that breaks URL parsing. Reset the Supabase password using only letters and digits, then update the `SUPABASE_DB_URL` secret on GitHub.
 
 **`rclone: Failed to create file system: couldn't find...`**
-Il secret `RCLONE_CONF_B64` non è codificato correttamente o il remote non si chiama `gdrive`. Ricontrolla lo step 2/3.
+The `RCLONE_CONF_B64` secret isn't encoded correctly, or the remote isn't named `gdrive`. Double-check steps 2/3.
 
-**Il workflow è partito in ritardo di ore**
-Normale per i cron di GitHub Actions durante picchi di carico: non garantiscono puntualità. Motivo per cui giriamo ogni 3 giorni invece che ogni 6 — c'è margine.
+**The workflow started hours late**
+Normal for GitHub Actions cron during load spikes: scheduled times aren't guaranteed. That's why we run every 3 days instead of every 6 — there's slack.
 
-**Google Drive dice "quota exceeded"**
-Google Drive offre 15 GB gratuiti (condivisi con Gmail e Google Photos). Se la quota si esaurisce, abbassa `RETENTION` oppure limita il dump a determinati schemi con `--schema=public` nel comando `pg_dump`.
+**Google Drive says "quota exceeded"**
+Google Drive gives you 15 GB for free (shared with Gmail and Google Photos). If the quota runs out, lower `RETENTION` or limit the dump to specific schemas with `--schema=public` in the `pg_dump` command.
+
+**The "Keep repository active" step fails with `403` / `Permission denied` / `unable to push`**
+The `GITHUB_TOKEN` doesn't have write permission. Make sure the workflow contains the `permissions: contents: write` block (it already does) and, at the repo level, that **Settings → Actions → General → Workflow permissions** is set to *Read and write permissions* (or that no organization policy blocks writes).
 
 ---
 
-## Cosa NON è coperto da questo workflow
+## What this workflow does NOT cover
 
-- **Supabase Storage** (file caricati dagli utenti): `pg_dump` salva solo il database Postgres, non i file in Storage. Se usi Storage in modo significativo, serve un secondo job che scarichi il bucket (via `supabase` CLI o API S3-compatible).
-- **Edge Functions code**: dovrebbe già essere in git, non serve backuparlo.
-- **Auth users in altri providers**: gli user sono in tabelle `auth.*` del DB quindi sono nel dump. Ok.
+- **Supabase Storage** (user-uploaded files): `pg_dump` only saves the Postgres database, not the files in Storage. If you use Storage significantly, you'll need a second job that downloads the bucket (via the `supabase` CLI or the S3-compatible API).
+- **Edge Functions code**: it should already be in git, no need to back it up.
+- **Auth users from other providers**: users live in the `auth.*` tables of the database, so they're in the dump. Fine.

@@ -1,19 +1,22 @@
 name: Supabase Keep-Alive + Backup
 
-# Gira ogni 3 giorni alle 04:17 UTC (orario "strano" per evitare la coda di cron su GitHub).
-# Il keep-alive evita che Supabase metta in pausa il progetto dopo 7 giorni di inattivita'.
-# Il backup viene cifrato con GPG (AES-256) prima del caricamento su Google Drive.
+# Runs every 3 days at 04:17 UTC (an "odd" time to avoid GitHub's cron queue spikes).
+# The keep-alive ping prevents Supabase from pausing the project after 7 days of inactivity.
+# The backup is encrypted with GPG (AES-256) before being uploaded to Google Drive.
 
 on:
   schedule:
     - cron: '17 4 */3 * *'
-  workflow_dispatch:  # permette di lanciarlo a mano dalla UI di GitHub
+  workflow_dispatch:  # allows manual runs from the GitHub UI
+
+permissions:
+  contents: write  # lets the keep-alive step push its anti-disable commit
 
 env:
-  # Modifica qui il percorso di destinazione su Google Drive (relativo al remote "gdrive").
-  # La cartella verra' creata automaticamente se non esiste.
+  # Change the destination path on Google Drive here (relative to the "gdrive" remote).
+  # The folder is created automatically if it does not exist.
   GDRIVE_PATH: "gdrive:/Backups/Supabase"
-  # Numero massimo di backup da conservare. I piu' vecchi vengono eliminati.
+  # Maximum number of backups to keep. The oldest ones are deleted.
   RETENTION: 30
 
 jobs:
@@ -22,16 +25,19 @@ jobs:
     timeout-minutes: 30
 
     steps:
+      - name: Checkout (needed for the repository keep-alive)
+        uses: actions/checkout@v4
+
       - name: Install dependencies (pg_dump 17 + rclone)
         run: |
-          # PostgreSQL client 17 dall'official apt repo (backward-compatible con server 15/16)
+          # PostgreSQL client 17 from the official apt repo (backward-compatible with server 15/16)
           sudo install -d /usr/share/postgresql-common/pgdg
           sudo curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail \
             https://www.postgresql.org/media/keys/ACCC4CF8.asc
           sudo sh -c 'echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" > /etc/apt/sources.list.d/pgdg.list'
           sudo apt-get update -qq
           sudo apt-get install -y -qq postgresql-client-17 gnupg
-          # rclone (one-liner ufficiale)
+          # rclone (official one-liner)
           curl -fsSL https://rclone.org/install.sh | sudo bash
 
       - name: Configure rclone from secret
@@ -39,9 +45,9 @@ jobs:
           mkdir -p ~/.config/rclone
           echo "${{ secrets.RCLONE_CONF_B64 }}" | base64 -d > ~/.config/rclone/rclone.conf
           chmod 600 ~/.config/rclone/rclone.conf
-          # Verifica che il remote "gdrive" esista
+          # Make sure the "gdrive" remote exists
           rclone listremotes | grep -q '^gdrive:' || {
-            echo "::error::Il remote 'gdrive' non e' definito in rclone.conf. Vedi README."
+            echo "::error::The 'gdrive' remote is not defined in rclone.conf. See README."
             exit 1
           }
 
@@ -92,16 +98,34 @@ jobs:
         run: |
           rclone lsf "$GDRIVE_PATH" --include "supabase-*.sql.gpg" | sort > /tmp/all_backups.txt
           TOTAL=$(wc -l < /tmp/all_backups.txt)
-          echo "Totale backup su Google Drive: $TOTAL"
+          echo "Total backups on Google Drive: $TOTAL"
           if [ "$TOTAL" -gt "$RETENTION" ]; then
             TO_DELETE=$((TOTAL - RETENTION))
-            echo "Elimino i $TO_DELETE piu' vecchi:"
+            echo "Deleting the $TO_DELETE oldest:"
             head -n "$TO_DELETE" /tmp/all_backups.txt | while read -r f; do
               echo "  - $f"
               rclone deletefile "$GDRIVE_PATH/$f"
             done
           else
-            echo "Nessuna rotazione necessaria (soglia: $RETENTION)."
+            echo "No rotation needed (threshold: $RETENTION)."
+          fi
+
+      - name: Keep repository active (avoids the 60-day auto-disable)
+        if: always()
+        run: |
+          # GitHub disables scheduled workflows after 60 days WITHOUT new commits;
+          # cron runs do NOT count as activity. So we make a periodic empty commit to
+          # reset the counter. A commit made with GITHUB_TOKEN counts as repo activity
+          # but does NOT re-trigger the workflow (so there is no infinite loop).
+          DAYS=$(( ( $(date +%s) - $(git log -1 --format=%ct) ) / 86400 ))
+          echo "Days since last commit: $DAYS"
+          if [ "$DAYS" -ge 45 ]; then
+            git config user.name  "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "chore: keepalive (avoid 60-day auto-disable)"
+            git push
+          else
+            echo "No keep-alive commit needed (threshold: 45 days)."
           fi
 
       - name: Summary
@@ -111,7 +135,7 @@ jobs:
             echo "## Supabase Keep-Alive + Backup"
             echo ""
             echo "- **File:** \`${ENC:-N/A}\`"
-            echo "- **Destinazione:** \`$GDRIVE_PATH\`"
-            echo "- **Retention:** ultimi $RETENTION backup"
+            echo "- **Destination:** \`$GDRIVE_PATH\`"
+            echo "- **Retention:** last $RETENTION backups"
             echo "- **Status:** **${{ job.status }}**"
           } >> "$GITHUB_STEP_SUMMARY"
